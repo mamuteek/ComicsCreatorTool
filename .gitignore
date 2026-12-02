@@ -6,7 +6,8 @@ node_modules/
 dist/
 */dist/
 
-# Local data & environment
+# Local data & environment (project files, kids' reference photos, generated panels)
+data/
 .env
 .env.local
 *.log

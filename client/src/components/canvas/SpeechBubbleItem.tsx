@@ -60,6 +60,8 @@ export const SpeechBubbleItem: React.FC<Props> = ({
         onClick={onSelect}
         onTap={onSelect}
         onDragEnd={(e) => {
+          // dragend bubbles up from the tail handle; only react to the bubble itself
+          if (e.target !== shapeRef.current) return;
           onChange({
             ...bubble,
             x: e.target.x(),
@@ -78,8 +80,9 @@ export const SpeechBubbleItem: React.FC<Props> = ({
             ...bubble,
             x: node.x(),
             y: node.y(),
-            width: Math.max(60, node.width() * scaleX),
-            height: Math.max(30, node.height() * scaleY),
+            // A Konva Group has no intrinsic size (width() is 0), so scale the stored size
+            width: Math.max(60, bubble.width * scaleX),
+            height: Math.max(30, bubble.height * scaleY),
           });
         }}
       >
@@ -138,6 +141,9 @@ export const SpeechBubbleItem: React.FC<Props> = ({
             stroke="#ffffff"
             strokeWidth={2}
             draggable
+            onDragEnd={(e) => {
+              e.cancelBubble = true;
+            }}
             onDragMove={(e) => {
               // Keep tail relative to bubble group
               onChange({

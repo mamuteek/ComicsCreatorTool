@@ -191,11 +191,42 @@ const INITIAL_PROJECT: ComicProject = {
   },
 };
 
+const STORAGE_KEY = 'comics_creator_active_project';
+
+function loadSavedProject(): ComicProject {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (!saved) return INITIAL_PROJECT;
+    const parsed: ComicProject = JSON.parse(saved);
+    if (!parsed || !Array.isArray(parsed.pages) || parsed.pages.length === 0) {
+      return INITIAL_PROJECT;
+    }
+    // A generation that was in flight when the page was closed can never finish,
+    // so clear the flag or the panel's Generate button stays disabled forever.
+    return {
+      ...parsed,
+      pages: parsed.pages.map((page) => ({
+        ...page,
+        panels: page.panels.map((panel) => ({ ...panel, isGenerating: false })),
+      })),
+    };
+  } catch (err) {
+    console.warn('Could not load saved project, starting fresh:', err);
+    return INITIAL_PROJECT;
+  }
+}
+
+async function readErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = await res.json();
+    return data?.error || fallback;
+  } catch {
+    return `${fallback} (HTTP ${res.status})`;
+  }
+}
+
 export default function App() {
-  const [project, setProject] = useState<ComicProject>(() => {
-    const saved = localStorage.getItem('comics_creator_active_project');
-    return saved ? JSON.parse(saved) : INITIAL_PROJECT;
-  });
+  const [project, setProject] = useState<ComicProject>(loadSavedProject);
 
   const [activeTab, setActiveTab] = useState<'canvas' | 'script' | 'bible'>('canvas');
   const [activePageIndex, setActivePageIndex] = useState<number>(0);
@@ -205,31 +236,63 @@ export default function App() {
 
   // Auto-save to localStorage and backend
   useEffect(() => {
-    localStorage.setItem('comics_creator_active_project', JSON.stringify(project));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
+    } catch (err) {
+      console.warn('Could not save project to browser storage:', err);
+    }
   }, [project]);
 
   const saveProjectToDisk = async () => {
     setIsSaving(true);
     try {
-      await fetch('/api/projects', {
+      const res = await fetch('/api/projects', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(project),
       });
-    } catch (err) {
+      if (!res.ok) {
+        throw new Error(await readErrorMessage(res, 'Save failed'));
+      }
+    } catch (err: any) {
       console.warn('Backend save failed:', err);
+      alert(`Saving to disk failed: ${err.message}`);
     } finally {
       setTimeout(() => setIsSaving(false), 500);
     }
   };
 
-  const activePage = project.pages[activePageIndex] || project.pages[0];
+  // Keep the index valid if the page list shrinks (e.g. after applying a script)
+  const pageIndex = Math.min(Math.max(activePageIndex, 0), project.pages.length - 1);
+  const activePage = project.pages[pageIndex];
 
+  useEffect(() => {
+    if (pageIndex !== activePageIndex) setActivePageIndex(pageIndex);
+  }, [pageIndex, activePageIndex]);
+
+  // Always update from the latest state, matching the page by id, so that slow
+  // async work (image generation) never overwrites edits made in the meantime.
   const handleUpdatePage = (updatedPage: ComicPage) => {
-    const newPages = project.pages.map((p, idx) =>
-      idx === activePageIndex ? updatedPage : p
-    );
-    setProject({ ...project, pages: newPages, updatedAt: new Date().toISOString() });
+    setProject((prev) => ({
+      ...prev,
+      pages: prev.pages.map((p) => (p.id === updatedPage.id ? updatedPage : p)),
+      updatedAt: new Date().toISOString(),
+    }));
+  };
+
+  const updatePanel = (pageId: string, panelId: string, changes: Partial<ComicPanel>) => {
+    setProject((prev) => ({
+      ...prev,
+      pages: prev.pages.map((page) =>
+        page.id !== pageId
+          ? page
+          : {
+              ...page,
+              panels: page.panels.map((p) => (p.id === panelId ? { ...p, ...changes } : p)),
+            }
+      ),
+      updatedAt: new Date().toISOString(),
+    }));
   };
 
   const handleAddPage = () => {
@@ -267,16 +330,18 @@ export default function App() {
         },
       ],
     };
-    setProject({ ...project, pages: [...project.pages, newPage] });
+    setProject((prev) => ({
+      ...prev,
+      pages: [...prev.pages, newPage],
+      updatedAt: new Date().toISOString(),
+    }));
     setActivePageIndex(project.pages.length);
   };
 
   // Generate Panel Image with Local SD / Cloud
   const handleTriggerGenerate = async (panel: ComicPanel) => {
-    const updatedPanels = activePage.panels.map((p) =>
-      p.id === panel.id ? { ...p, isGenerating: true } : p
-    );
-    handleUpdatePage({ ...activePage, panels: updatedPanels });
+    const pageId = activePage.id;
+    updatePanel(pageId, panel.id, { isGenerating: true });
 
     try {
       const res = await fetch('/api/ai/generate-panel', {
@@ -289,29 +354,20 @@ export default function App() {
           height: 768,
           endpoint: project.settings.sdApiEndpoint,
           projectId: project.id,
-          pageId: activePage.id,
+          pageId,
           panelId: panel.id,
         }),
       });
 
       if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.error || 'Generation failed');
+        throw new Error(await readErrorMessage(res, 'Generation failed'));
       }
 
       const data = await res.json();
-      const finalPanels = activePage.panels.map((p) =>
-        p.id === panel.id
-          ? { ...p, imageUrl: data.imageUrl, isGenerating: false }
-          : p
-      );
-      handleUpdatePage({ ...activePage, panels: finalPanels });
+      updatePanel(pageId, panel.id, { imageUrl: data.imageUrl, isGenerating: false });
     } catch (err: any) {
+      updatePanel(pageId, panel.id, { isGenerating: false });
       alert(`Generation Failed: ${err.message}\nMake sure your Local SD (Forge/A1111) is running on ${project.settings.sdApiEndpoint} with --api flag!`);
-      const resetPanels = activePage.panels.map((p) =>
-        p.id === panel.id ? { ...p, isGenerating: false } : p
-      );
-      handleUpdatePage({ ...activePage, panels: resetPanels });
     }
   };
 
@@ -327,7 +383,10 @@ export default function App() {
             <input
               type="text"
               value={project.title}
-              onChange={(e) => setProject({ ...project, title: e.target.value })}
+              onChange={(e) => {
+                const title = e.target.value;
+                setProject((prev) => ({ ...prev, title }));
+              }}
               className="bg-transparent font-bold text-sm text-white focus:outline-none focus:border-b border-blue-500"
             />
             <div className="text-[11px] text-slate-400">
@@ -409,8 +468,8 @@ export default function App() {
             <div className="bg-slate-900/80 border-b border-slate-800 px-6 py-2 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => setActivePageIndex(Math.max(0, activePageIndex - 1))}
-                  disabled={activePageIndex === 0}
+                  onClick={() => setActivePageIndex(Math.max(0, pageIndex - 1))}
+                  disabled={pageIndex === 0}
                   className="p-1 rounded bg-slate-800 text-slate-400 hover:text-white disabled:opacity-30"
                 >
                   <ChevronLeft className="w-4 h-4" />
@@ -421,7 +480,7 @@ export default function App() {
                       key={p.id}
                       onClick={() => setActivePageIndex(idx)}
                       className={`px-3 py-1 rounded text-xs font-bold transition ${
-                        activePageIndex === idx
+                        pageIndex === idx
                           ? 'bg-blue-600 text-white'
                           : 'bg-slate-800 text-slate-400 hover:text-slate-200'
                       }`}
@@ -439,9 +498,9 @@ export default function App() {
                 </div>
                 <button
                   onClick={() =>
-                    setActivePageIndex(Math.min(project.pages.length - 1, activePageIndex + 1))
+                    setActivePageIndex(Math.min(project.pages.length - 1, pageIndex + 1))
                   }
-                  disabled={activePageIndex === project.pages.length - 1}
+                  disabled={pageIndex === project.pages.length - 1}
                   className="p-1 rounded bg-slate-800 text-slate-400 hover:text-white disabled:opacity-30"
                 >
                   <ChevronRight className="w-4 h-4" />
@@ -467,8 +526,12 @@ export default function App() {
             storyTheme={project.storyTheme}
             characters={project.characters}
             activeStyle={project.globalStyle}
-            onUpdateStoryTheme={(theme) => setProject({ ...project, storyTheme: theme })}
-            onApplyScriptToPages={(pages) => setProject({ ...project, pages })}
+            onUpdateStoryTheme={(theme) => setProject((prev) => ({ ...prev, storyTheme: theme }))}
+            onApplyScriptToPages={(pages) => {
+              if (pages.length === 0) return;
+              setProject((prev) => ({ ...prev, pages, updatedAt: new Date().toISOString() }));
+              setActivePageIndex(0);
+            }}
             geminiApiKey={project.settings.geminiApiKey}
           />
         )}
@@ -477,8 +540,8 @@ export default function App() {
           <CharacterBible
             characters={project.characters}
             activeStyle={project.globalStyle}
-            onUpdateCharacters={(characters) => setProject({ ...project, characters })}
-            onUpdateStyle={(style) => setProject({ ...project, globalStyle: style })}
+            onUpdateCharacters={(characters) => setProject((prev) => ({ ...prev, characters }))}
+            onUpdateStyle={(style) => setProject((prev) => ({ ...prev, globalStyle: style }))}
             projectId={project.id}
           />
         )}
@@ -490,7 +553,7 @@ export default function App() {
         onClose={() => setIsSettingsOpen(false)}
         settings={project.settings}
         onUpdateSettings={(newSettings) =>
-          setProject({ ...project, settings: newSettings })
+          setProject((prev) => ({ ...prev, settings: newSettings }))
         }
       />
 
@@ -498,7 +561,7 @@ export default function App() {
         isOpen={isExportOpen}
         onClose={() => setIsExportOpen(false)}
         project={project}
-        activePageIndex={activePageIndex}
+        activePageIndex={pageIndex}
       />
     </div>
   );

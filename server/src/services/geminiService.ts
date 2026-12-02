@@ -73,11 +73,13 @@ DESIRED PAGES: ${req.pageCount}
 Generate the full comic script in JSON format.
 `;
 
+  const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      // Send the key in a header rather than the URL so it doesn't end up in logs
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify({
         contents: [
           {

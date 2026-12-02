@@ -64,7 +64,10 @@ export const ScriptDirector: React.FC<Props> = ({
 
   // Convert Gemini output to application ComicPage objects
   const handleApplyToComic = () => {
-    if (!generatedPages) return;
+    if (!generatedPages || generatedPages.length === 0) {
+      alert('The generated script has no pages to apply. Try generating again.');
+      return;
+    }
 
     const newPages: ComicPage[] = generatedPages.map((genPage, pIdx) => {
       const template =
@@ -233,7 +236,7 @@ export const ScriptDirector: React.FC<Props> = ({
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {page.panels.map((panel: any, panIdx: number) => (
+                  {(page.panels || []).map((panel: any, panIdx: number) => (
                     <div
                       key={panIdx}
                       className="bg-slate-950/80 border border-slate-800 rounded-lg p-3 text-xs space-y-2"
