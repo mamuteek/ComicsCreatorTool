@@ -7,6 +7,7 @@ import dotenv from 'dotenv';
 import multer from 'multer';
 import { generateComicScriptWithGemini } from './services/geminiService.js';
 import { generateImageWithLocalSd, checkSdHealth } from './services/sdService.js';
+import { generateImageWithGemini, ReferenceCharacter } from './services/geminiImageService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -42,6 +43,17 @@ const isHttpUrl = (value: unknown): value is string => {
   } catch {
     return false;
   }
+};
+
+// Turn an "/uploads/<projectId>/characters/<file>" URL into a file path inside
+// DATA_DIR. Anything else (other folders, traversal, remote URLs) returns null.
+const UPLOAD_URL = /^\/uploads\/([A-Za-z0-9_-]{1,100})\/characters\/([A-Za-z0-9._-]{1,200})$/;
+const resolveCharacterUpload = (url: unknown): string | null => {
+  if (typeof url !== 'string') return null;
+  const match = UPLOAD_URL.exec(url);
+  if (!match || match[2].includes('..')) return null;
+  const filePath = path.resolve(DATA_DIR, match[1], 'characters', match[2]);
+  return filePath.startsWith(DATA_DIR + path.sep) ? filePath : null;
 };
 
 // Only accept requests from the local app. This blocks other websites open in
@@ -220,13 +232,33 @@ app.post('/api/ai/script', async (req, res) => {
   }
 });
 
-// Generate image via Local Stable Diffusion
+// Generate a panel image with Local Stable Diffusion or Gemini (cloud)
 app.post('/api/ai/generate-panel', async (req, res) => {
   try {
-    const { prompt, negativePrompt, width, height, endpoint, projectId, pageId, panelId } = req.body;
+    const {
+      prompt,
+      negativePrompt,
+      width,
+      height,
+      endpoint,
+      projectId,
+      pageId,
+      panelId,
+      backend,
+      apiKey,
+      imageModel,
+      characters,
+    } = req.body;
+    const useCloud = backend === 'cloud';
 
-    if (endpoint !== undefined && endpoint !== '' && !isHttpUrl(endpoint)) {
+    if (typeof prompt !== 'string' || !prompt.trim()) {
+      return res.status(400).json({ error: 'Missing prompt' });
+    }
+    if (!useCloud && endpoint !== undefined && endpoint !== '' && !isHttpUrl(endpoint)) {
       return res.status(400).json({ error: 'SD endpoint must be an http(s) URL' });
+    }
+    if (imageModel !== undefined && imageModel !== '' && !/^[A-Za-z0-9._-]{1,100}$/.test(imageModel)) {
+      return res.status(400).json({ error: 'Invalid image model name' });
     }
 
     let savePath: string | undefined;
@@ -237,6 +269,34 @@ app.post('/api/ai/generate-panel', async (req, res) => {
       const panelDir = path.join(DATA_DIR, projectId, 'panels');
       fs.mkdirSync(panelDir, { recursive: true });
       savePath = path.join(panelDir, `page_${pageId}_panel_${panelId}_${Date.now()}.png`);
+    }
+
+    if (useCloud) {
+      const referenceCharacters: ReferenceCharacter[] = (Array.isArray(characters) ? characters : [])
+        .slice(0, 10)
+        .map((c: any) => ({
+          name: String(c?.name || 'Character').slice(0, 100),
+          description: String(c?.description || '').slice(0, 1000),
+          imagePaths: (Array.isArray(c?.referenceImages) ? c.referenceImages : [])
+            .map(resolveCharacterUpload)
+            .filter((p: string | null): p is string => p !== null),
+        }));
+
+      const result = await generateImageWithGemini({
+        prompt,
+        negativePrompt,
+        width: Number(width) || 1,
+        height: Number(height) || 1,
+        characters: referenceCharacters,
+        apiKey,
+        model: imageModel || undefined,
+        savePath,
+      });
+
+      const imageUrl = result.savedPath
+        ? `/uploads/${projectId}/panels/${path.basename(result.savedPath)}`
+        : result.imageUrl;
+      return res.json({ imageUrl });
     }
 
     const result = await generateImageWithLocalSd({

@@ -50,13 +50,43 @@ export const PanelItem: React.FC<Props> = ({
       setImageObj(null);
       return;
     }
+    // Ignore a slow earlier load finishing after the URL has changed
+    let cancelled = false;
     const img = new Image();
     img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (!cancelled) setImageObj(img);
+    };
+    img.onerror = () => {
+      if (!cancelled) setImageObj(null);
+    };
     img.src = panel.imageUrl;
-    img.onload = () => setImageObj(img);
+    return () => {
+      cancelled = true;
+    };
   }, [panel.imageUrl]);
 
-  const handleUpdateBubble = (updatedBubble: SpeechBubble) => {
+  // "Cover" fit: fill the panel while keeping the image's aspect ratio (no stretching),
+  // centered, then apply the user's zoom and pan.
+  const imageFit = (() => {
+    if (!imageObj || !imageObj.width || !imageObj.height) return null;
+    const cover = Math.max(pixelW / imageObj.width, pixelH / imageObj.height);
+    const scale = cover * (panel.imageScale || 1);
+    const width = imageObj.width * scale;
+    const height = imageObj.height * scale;
+    const centerX = (pixelW - width) / 2;
+    const centerY = (pixelH - height) / 2;
+    return {
+      width,
+      height,
+      centerX,
+      centerY,
+      x: centerX + (panel.imageOffsetX || 0),
+      y: centerY + (panel.imageOffsetY || 0),
+    };
+  })();
+
+  const handleUpdateBubble =(updatedBubble: SpeechBubble) => {
     const newBubbles = panel.bubbles.map((b) =>
       b.id === updatedBubble.id ? updatedBubble : b
     );
@@ -158,19 +188,20 @@ export const PanelItem: React.FC<Props> = ({
             ctx.rect(0, 0, pixelW, pixelH);
           }}
         >
-          {imageObj ? (
+          {imageObj && imageFit ? (
             <KonvaImage
               image={imageObj}
-              x={panel.imageOffsetX || 0}
-              y={panel.imageOffsetY || 0}
-              width={pixelW * (panel.imageScale || 1)}
-              height={pixelH * (panel.imageScale || 1)}
+              x={imageFit.x}
+              y={imageFit.y}
+              width={imageFit.width}
+              height={imageFit.height}
               draggable={isSelected && panelEditMode === 'image'}
               onDragEnd={(e) => {
+                // Offsets are stored relative to the centered position
                 onUpdatePanel({
                   ...panel,
-                  imageOffsetX: e.target.x(),
-                  imageOffsetY: e.target.y(),
+                  imageOffsetX: e.target.x() - imageFit.centerX,
+                  imageOffsetY: e.target.y() - imageFit.centerY,
                 });
               }}
             />

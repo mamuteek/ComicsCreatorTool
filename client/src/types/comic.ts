@@ -87,7 +87,8 @@ export interface ComicProject {
     openaiApiKey?: string;
     claudeApiKey?: string;
     sdApiEndpoint: string; // default http://127.0.0.1:7860 (Forge/A1111) or 8188 (ComfyUI)
-    sdBackendType: 'forge' | 'a1111' | 'comfyui' | 'cloud';
+    sdBackendType: 'forge' | 'a1111' | 'comfyui' | 'cloud'; // 'cloud' = Google Gemini image model
+    geminiImageModel?: string; // e.g. gemini-2.5-flash-image; empty = server default
   };
 }
 

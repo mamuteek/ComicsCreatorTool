@@ -36,6 +36,8 @@ export const SettingsModal: React.FC<Props> = ({
 
   if (!isOpen) return null;
 
+  const isCloud = localSettings.sdBackendType === 'cloud';
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
       <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl shadow-2xl overflow-hidden flex flex-col">
@@ -104,9 +106,9 @@ export const SettingsModal: React.FC<Props> = ({
             <div className="flex items-center justify-between">
               <h4 className="text-xs font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
                 <Cpu className="w-4 h-4" />
-                2. Local Image Generator (RTX 4060 8GB)
+                2. Image Generator
               </h4>
-              <div className="flex items-center gap-1.5">
+              <div className={`flex items-center gap-1.5 ${isCloud ? 'hidden' : ''}`}>
                 {sdStatus === 'online' && (
                   <span className="flex items-center gap-1 text-[11px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
                     <CheckCircle className="w-3.5 h-3.5" />
@@ -127,7 +129,7 @@ export const SettingsModal: React.FC<Props> = ({
 
             <div>
               <label className="text-xs text-slate-300 font-medium mb-1 block">
-                Local Backend Type
+                Image Backend
               </label>
               <select
                 value={localSettings.sdBackendType}
@@ -136,13 +138,48 @@ export const SettingsModal: React.FC<Props> = ({
                 }
                 className="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-xs text-white"
               >
-                <option value="forge">SD-WebUI Forge (Best for 8GB VRAM with IP-Adapter)</option>
-                <option value="a1111">AUTOMATIC1111 WebUI</option>
-                <option value="comfyui">ComfyUI</option>
+                <option value="cloud">Cloud: Google Gemini (uses your Gemini key, supports reference photos)</option>
+                <option value="forge">Local: SD-WebUI Forge (Best for 8GB VRAM)</option>
+                <option value="a1111">Local: AUTOMATIC1111 WebUI</option>
               </select>
             </div>
 
-            <div>
+            {isCloud && (
+              <div className="space-y-2">
+                <div>
+                  <label className="text-xs text-slate-300 font-medium mb-1 block">
+                    Gemini Image Model
+                  </label>
+                  <input
+                    type="text"
+                    list="gemini-image-models"
+                    value={localSettings.geminiImageModel || ''}
+                    onChange={(e) =>
+                      setLocalSettings({ ...localSettings, geminiImageModel: e.target.value.trim() })
+                    }
+                    placeholder="gemini-2.5-flash-image"
+                    className="w-full bg-slate-800 border border-slate-700 rounded-lg p-2 text-xs text-white font-mono focus:outline-none focus:border-blue-500"
+                  />
+                  <datalist id="gemini-image-models">
+                    <option value="gemini-2.5-flash-image" />
+                    <option value="gemini-3.1-flash-image-preview" />
+                    <option value="gemini-3-pro-image-preview" />
+                  </datalist>
+                  <span className="text-[11px] text-slate-500 mt-1 block">
+                    Leave empty for the default. Model names change; check the Gemini API docs if a model stops working.
+                  </span>
+                </div>
+                <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 flex items-start gap-2.5 text-xs text-slate-400 leading-relaxed">
+                  <HelpCircle className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+                  <div>
+                    Uses the Gemini API key above. Reference photos of the characters in a panel are sent to Google
+                    with each request so the kids look consistent. Image generation is billed per image.
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className={isCloud ? 'hidden' : ''}>
               <label className="text-xs text-slate-300 font-medium mb-1 block">
                 Local SD API Endpoint
               </label>
@@ -167,7 +204,7 @@ export const SettingsModal: React.FC<Props> = ({
             </div>
 
             {/* Laptop 8GB Tip Box */}
-            <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 flex items-start gap-2.5 text-xs text-slate-400 leading-relaxed">
+            <div className={`bg-slate-950/60 border border-slate-800 rounded-xl p-3 flex items-start gap-2.5 text-xs text-slate-400 leading-relaxed ${isCloud ? 'hidden' : ''}`}>
               <HelpCircle className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
               <div>
                 <strong className="text-slate-200 block mb-0.5">Tip for RTX 4060 (8 GB VRAM):</strong>

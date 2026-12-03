@@ -187,7 +187,7 @@ const INITIAL_PROJECT: ComicProject = {
     orientation: 'portrait',
     llmProvider: 'gemini',
     sdApiEndpoint: 'http://127.0.0.1:7860',
-    sdBackendType: 'forge',
+    sdBackendType: 'cloud',
   },
 };
 
@@ -341,18 +341,54 @@ export default function App() {
   // Generate Panel Image with Local SD / Cloud
   const handleTriggerGenerate = async (panel: ComicPanel) => {
     const pageId = activePage.id;
+    const { settings, globalStyle } = project;
+    const useCloud = settings.sdBackendType === 'cloud';
     updatePanel(pageId, panel.id, { isGenerating: true });
+
+    // Make sure the art style is part of the prompt (script-generated prompts already include it)
+    const stylePrefix = globalStyle.positivePromptPrefix;
+    const basePrompt = panel.imagePrompt.trim() || panel.description;
+    const prompt = basePrompt.includes(stylePrefix) ? basePrompt : `${stylePrefix}, ${basePrompt}`;
+
+    // Request an image with the panel's shape (A4 is 210 x 297 mm) so it isn't
+    // stretched. About 768x768 worth of pixels, rounded to multiples of 64 for SD.
+    const aspect = (panel.width * 210) / (panel.height * 297);
+    const area = 768 * 768;
+    const roundTo64 = (n: number) => Math.max(256, Math.min(1536, Math.round(n / 64) * 64));
+    const width = roundTo64(Math.sqrt(area * aspect));
+    const height = roundTo64(Math.sqrt(area / aspect));
+
+    // Characters in the panel, with their reference photos (used by the cloud backend).
+    // characterIds can hold ids or, for script-generated panels, unmatched names.
+    const panelCharacters = panel.characterIds
+      .map((idOrName) =>
+        project.characters.find(
+          (c) => c.id === idOrName || c.name.toLowerCase() === idOrName.toLowerCase()
+        )
+      )
+      .filter((c, idx, arr): c is NonNullable<typeof c> => !!c && arr.indexOf(c) === idx)
+      .map((c) => ({
+        name: c.name,
+        description: [c.role, c.description, c.hairStyleAndColor, c.outfit, c.distinctiveFeatures, c.triggerTags]
+          .filter(Boolean)
+          .join('; '),
+        referenceImages: c.referenceImages,
+      }));
 
     try {
       const res = await fetch('/api/ai/generate-panel', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          prompt: panel.imagePrompt || `${project.globalStyle.positivePromptPrefix}, ${panel.description}`,
-          negativePrompt: project.globalStyle.negativePrompt,
-          width: 768,
-          height: 768,
-          endpoint: project.settings.sdApiEndpoint,
+          backend: useCloud ? 'cloud' : 'local',
+          prompt,
+          negativePrompt: globalStyle.negativePrompt,
+          width,
+          height,
+          endpoint: useCloud ? undefined : settings.sdApiEndpoint,
+          apiKey: useCloud ? settings.geminiApiKey : undefined,
+          imageModel: useCloud ? settings.geminiImageModel : undefined,
+          characters: useCloud ? panelCharacters : undefined,
           projectId: project.id,
           pageId,
           panelId: panel.id,
@@ -364,10 +400,20 @@ export default function App() {
       }
 
       const data = await res.json();
-      updatePanel(pageId, panel.id, { imageUrl: data.imageUrl, isGenerating: false });
+      // A new image starts centered at 100% rather than inheriting the old pan/zoom
+      updatePanel(pageId, panel.id, {
+        imageUrl: data.imageUrl,
+        imageScale: 1,
+        imageOffsetX: 0,
+        imageOffsetY: 0,
+        isGenerating: false,
+      });
     } catch (err: any) {
       updatePanel(pageId, panel.id, { isGenerating: false });
-      alert(`Generation Failed: ${err.message}\nMake sure your Local SD (Forge/A1111) is running on ${project.settings.sdApiEndpoint} with --api flag!`);
+      const hint = useCloud
+        ? 'Check your Gemini API key and image model in Settings.'
+        : `Make sure your Local SD (Forge/A1111) is running on ${settings.sdApiEndpoint} with the --api flag, or switch to the Gemini cloud backend in Settings.`;
+      alert(`Generation Failed: ${err.message}\n${hint}`);
     }
   };
 

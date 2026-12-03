@@ -526,7 +526,7 @@ export const ComicCanvas: React.FC<Props> = ({
               {selectedPanel.isGenerating ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  Generating on RTX 4060...
+                  Generating...
                 </>
               ) : (
                 <>
