@@ -9,6 +9,8 @@ export interface Character {
   distinctiveFeatures: string;
   triggerTags: string; // e.g. "little blonde girl, red superhero cape, yellow star emblem"
   referenceImages: string[]; // Paths or URLs to uploaded reference photos
+  conceptImages?: string[]; // Generated concept sheets
+  primaryConceptUrl?: string; // Concept used as the reference for panel generation
 }
 
 export interface StylePreset {

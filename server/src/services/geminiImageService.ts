@@ -46,7 +46,13 @@ export interface GeminiImageOptions {
   apiKey?: string;
   model?: string;
   savePath?: string;
+  /** Opening instruction; defaults to drawing a comic panel. */
+  task?: string;
 }
+
+export const PANEL_TASK = 'Draw a single comic book panel illustration.';
+export const CONCEPT_TASK =
+  'Draw a character concept sheet for a comic book: one full-body view of the character, standing, facing the viewer, friendly expression, on a plain light background.';
 
 const MIME_BY_EXT: Record<string, string> = {
   '.png': 'image/png',
@@ -103,9 +109,9 @@ export async function generateImageWithGemini(
   }
 
   const instructions = [
-    'Draw a single comic book panel illustration.',
+    options.task || PANEL_TASK,
     options.prompt,
-    describedCharacters.length > 0 ? `Characters in this panel:\n${describedCharacters.join('\n')}` : '',
+    describedCharacters.length > 0 ? `Characters:\n${describedCharacters.join('\n')}` : '',
     'Do not draw speech bubbles, captions, lettering, panel borders or any text; dialogue is added separately.',
     options.negativePrompt ? `Avoid: ${options.negativePrompt}` : '',
   ]

@@ -372,7 +372,12 @@ export default function App() {
         description: [c.role, c.description, c.hairStyleAndColor, c.outfit, c.distinctiveFeatures, c.triggerTags]
           .filter(Boolean)
           .join('; '),
-        referenceImages: c.referenceImages,
+        // An approved concept sheet keeps the character consistent across panels,
+        // so it replaces the real photos as the reference when one is chosen.
+        referenceImages:
+          c.primaryConceptUrl && (c.conceptImages || []).includes(c.primaryConceptUrl)
+            ? [c.primaryConceptUrl]
+            : c.referenceImages,
       }));
 
     try {
@@ -588,6 +593,14 @@ export default function App() {
             activeStyle={project.globalStyle}
             onUpdateCharacters={(characters) => setProject((prev) => ({ ...prev, characters }))}
             onUpdateStyle={(style) => setProject((prev) => ({ ...prev, globalStyle: style }))}
+            onPatchCharacter={(charId, update) =>
+              setProject((prev) => ({
+                ...prev,
+                characters: prev.characters.map((c) => (c.id === charId ? update(c) : c)),
+                updatedAt: new Date().toISOString(),
+              }))
+            }
+            settings={project.settings}
             projectId={project.id}
           />
         )}

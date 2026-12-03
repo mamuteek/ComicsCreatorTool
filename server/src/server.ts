@@ -7,7 +7,11 @@ import dotenv from 'dotenv';
 import multer from 'multer';
 import { generateComicScriptWithGemini } from './services/geminiService.js';
 import { generateImageWithLocalSd, checkSdHealth } from './services/sdService.js';
-import { generateImageWithGemini, ReferenceCharacter } from './services/geminiImageService.js';
+import {
+  generateImageWithGemini,
+  ReferenceCharacter,
+  CONCEPT_TASK,
+} from './services/geminiImageService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -315,6 +319,76 @@ app.post('/api/ai/generate-panel', async (req, res) => {
     }
 
     res.json({ imageUrl: finalUrl, seed: result.seed });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Generate a character concept sheet. Saved next to the reference photos so it
+// can itself be used as a reference image for panels.
+app.post('/api/projects/:projectId/characters/concept', validateProjectIdParam, async (req, res) => {
+  try {
+    const { backend, apiKey, imageModel, endpoint, character, stylePrefix, negativePrompt } = req.body;
+    const useCloud = backend === 'cloud';
+
+    if (!character || typeof character.name !== 'string') {
+      return res.status(400).json({ error: 'Missing character' });
+    }
+    if (!useCloud && endpoint !== undefined && endpoint !== '' && !isHttpUrl(endpoint)) {
+      return res.status(400).json({ error: 'SD endpoint must be an http(s) URL' });
+    }
+    if (imageModel !== undefined && imageModel !== '' && !/^[A-Za-z0-9._-]{1,100}$/.test(imageModel)) {
+      return res.status(400).json({ error: 'Invalid image model name' });
+    }
+
+    const name = String(character.name).slice(0, 100);
+    const description = String(character.description || '').slice(0, 1000);
+    const style = String(stylePrefix || '').slice(0, 1000);
+    const charDir = path.join(DATA_DIR, req.params.projectId, 'characters');
+    const savePath = path.join(charDir, `concept-${Date.now()}-${Math.round(Math.random() * 1e6)}.png`);
+
+    let savedPath = savePath;
+    if (useCloud) {
+      const result = await generateImageWithGemini({
+        task: CONCEPT_TASK,
+        prompt: style ? `Art style: ${style}` : '',
+        negativePrompt,
+        width: 2,
+        height: 3,
+        characters: [
+          {
+            name,
+            description,
+            imagePaths: (Array.isArray(character.referenceImages) ? character.referenceImages : [])
+              .map(resolveCharacterUpload)
+              .filter((p: string | null): p is string => p !== null),
+          },
+        ],
+        apiKey,
+        model: imageModel || undefined,
+        savePath,
+      });
+      savedPath = result.savedPath || savePath;
+    } else {
+      // Local SD can't use photos; describe the character in the prompt instead
+      const prompt = [
+        style,
+        'character concept sheet, full body, standing, facing viewer, plain light background',
+        `${name}, ${description}`,
+      ]
+        .filter(Boolean)
+        .join(', ');
+      await generateImageWithLocalSd({
+        prompt,
+        negativePrompt: [negativePrompt, 'multiple characters, text, cropped'].filter(Boolean).join(', '),
+        width: 640,
+        height: 896,
+        endpoint: endpoint || undefined,
+        savePath,
+      });
+    }
+
+    res.json({ url: `/uploads/${req.params.projectId}/characters/${path.basename(savedPath)}` });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

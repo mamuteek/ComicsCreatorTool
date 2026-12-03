@@ -1,14 +1,35 @@
 import React, { useState } from 'react';
-import { Character, StylePreset } from '../../types/comic';
+import { Character, ComicProject, StylePreset } from '../../types/comic';
 import { DEFAULT_STYLE_PRESETS } from '../../data/defaultStyles';
-import { UserPlus, Image as ImageIcon, Sparkles, Check, Trash2 } from 'lucide-react';
+import {
+  UserPlus,
+  Image as ImageIcon,
+  Sparkles,
+  Check,
+  Trash2,
+  Wand2,
+  RefreshCw,
+  Star,
+} from 'lucide-react';
 
 interface Props {
   characters: Character[];
   activeStyle: StylePreset;
   onUpdateCharacters: (chars: Character[]) => void;
   onUpdateStyle: (style: StylePreset) => void;
+  /** Update one character from the latest state (safe after async work). */
+  onPatchCharacter: (charId: string, update: (c: Character) => Character) => void;
+  settings: ComicProject['settings'];
   projectId: string;
+}
+
+async function readError(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = await res.json();
+    return data?.error || fallback;
+  } catch {
+    return `${fallback} (HTTP ${res.status})`;
+  }
 }
 
 export const CharacterBible: React.FC<Props> = ({
@@ -16,8 +37,11 @@ export const CharacterBible: React.FC<Props> = ({
   activeStyle,
   onUpdateCharacters,
   onUpdateStyle,
+  onPatchCharacter,
+  settings,
   projectId,
 }) => {
+  const [generatingIds, setGeneratingIds] = useState<string[]>([]);
   const [selectedCharId, setSelectedCharId] = useState<string>(
     characters[0]?.id || ''
   );
@@ -54,8 +78,12 @@ export const CharacterBible: React.FC<Props> = ({
 
   // Upload reference photo
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files?.[0] || !selectedChar) return;
-    const file = e.target.files[0];
+    const input = e.target;
+    if (!input.files?.[0] || !selectedChar) return;
+    const file = input.files[0];
+    const charId = selectedChar.id;
+    // Reset so choosing the same file again still triggers onChange
+    input.value = '';
     const formData = new FormData();
     formData.append('image', file);
 
@@ -64,15 +92,85 @@ export const CharacterBible: React.FC<Props> = ({
         method: 'POST',
         body: formData,
       });
-      if (!res.ok) throw new Error('Upload failed');
+      if (!res.ok) throw new Error(await readError(res, 'Upload failed'));
       const data = await res.json();
-      handleUpdateCurrentChar({
-        ...selectedChar,
-        referenceImages: [...selectedChar.referenceImages, data.url],
-      });
+      onPatchCharacter(charId, (c) => ({
+        ...c,
+        referenceImages: [...c.referenceImages, data.url],
+      }));
     } catch (err: any) {
       alert(`Error uploading image: ${err.message}`);
     }
+  };
+
+  const handleRemovePhoto = (charId: string, url: string) => {
+    onPatchCharacter(charId, (c) => ({
+      ...c,
+      referenceImages: c.referenceImages.filter((u) => u !== url),
+    }));
+  };
+
+  // Generate a concept sheet with the image backend chosen in Settings
+  const handleGenerateConcept = async (char: Character) => {
+    const useCloud = settings.sdBackendType === 'cloud';
+    setGeneratingIds((ids) => [...ids, char.id]);
+    try {
+      const res = await fetch(`/api/projects/${projectId}/characters/concept`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          backend: useCloud ? 'cloud' : 'local',
+          apiKey: useCloud ? settings.geminiApiKey : undefined,
+          imageModel: useCloud ? settings.geminiImageModel : undefined,
+          endpoint: useCloud ? undefined : settings.sdApiEndpoint,
+          stylePrefix: activeStyle.positivePromptPrefix,
+          negativePrompt: activeStyle.negativePrompt,
+          character: {
+            name: char.name,
+            description: [
+              char.role,
+              char.description,
+              char.hairStyleAndColor,
+              char.outfit,
+              char.distinctiveFeatures,
+              char.triggerTags,
+            ]
+              .filter(Boolean)
+              .join('; '),
+            referenceImages: char.referenceImages,
+          },
+        }),
+      });
+      if (!res.ok) throw new Error(await readError(res, 'Concept generation failed'));
+      const data = await res.json();
+      onPatchCharacter(char.id, (c) => ({
+        ...c,
+        conceptImages: [data.url, ...(c.conceptImages || [])],
+      }));
+    } catch (err: any) {
+      const hint = useCloud
+        ? 'Check your Gemini API key and image model in Settings.'
+        : `Make sure your Local SD is running on ${settings.sdApiEndpoint} with --api.`;
+      alert(`Concept generation failed: ${err.message}\n${hint}`);
+    } finally {
+      setGeneratingIds((ids) => ids.filter((id) => id !== char.id));
+    }
+  };
+
+  const handleTogglePrimaryConcept = (charId: string, url: string) => {
+    onPatchCharacter(charId, (c) => ({
+      ...c,
+      primaryConceptUrl: c.primaryConceptUrl === url ? undefined : url,
+    }));
+  };
+
+  const handleDeleteConcept = (charId: string, url: string) => {
+    if (!confirm('Remove this concept from the character?')) return;
+    onPatchCharacter(charId, (c) => ({
+      ...c,
+      conceptImages: (c.conceptImages || []).filter((u) => u !== url),
+      primaryConceptUrl: c.primaryConceptUrl === url ? undefined : c.primaryConceptUrl,
+    }));
   };
 
   return (
@@ -169,13 +267,21 @@ export const CharacterBible: React.FC<Props> = ({
               {/* Photo Gallery */}
               <div className="w-full grid grid-cols-2 gap-2 mb-4">
                 {selectedChar.referenceImages.length > 0 ? (
-                  selectedChar.referenceImages.map((imgUrl, idx) => (
-                    <img
-                      key={idx}
-                      src={imgUrl}
-                      alt="Reference"
-                      className="w-full h-28 object-cover rounded-lg border border-slate-700 shadow"
-                    />
+                  selectedChar.referenceImages.map((imgUrl) => (
+                    <div key={imgUrl} className="relative group">
+                      <img
+                        src={imgUrl}
+                        alt="Reference"
+                        className="w-full h-28 object-cover rounded-lg border border-slate-700 shadow"
+                      />
+                      <button
+                        onClick={() => handleRemovePhoto(selectedChar.id, imgUrl)}
+                        className="absolute top-1 right-1 p-1 rounded bg-slate-900/80 text-rose-300 opacity-0 group-hover:opacity-100 transition"
+                        title="Remove photo"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   ))
                 ) : (
                   <div className="col-span-2 flex flex-col items-center justify-center p-6 border-2 border-dashed border-slate-700 rounded-lg text-slate-500 text-center">
@@ -197,8 +303,87 @@ export const CharacterBible: React.FC<Props> = ({
                 />
               </label>
               <p className="text-[11px] text-slate-500 mt-2 text-center">
-                Used as character reference (IP-Adapter/ControlNet).
+                Sent as character reference with the Gemini cloud backend.
               </p>
+
+              {/* Concept Art */}
+              <div className="w-full mt-5 pt-4 border-t border-slate-700/60">
+                <h4 className="text-xs font-bold text-slate-400 uppercase mb-3">Concept Art</h4>
+                <button
+                  onClick={() => handleGenerateConcept(selectedChar)}
+                  disabled={generatingIds.includes(selectedChar.id)}
+                  className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-semibold py-2 px-4 rounded-lg shadow transition disabled:opacity-50"
+                >
+                  {generatingIds.includes(selectedChar.id) ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      Generating concept...
+                    </>
+                  ) : (
+                    <>
+                      <Wand2 className="w-4 h-4" />
+                      Generate Concept
+                    </>
+                  )}
+                </button>
+                <p className="text-[11px] text-slate-500 mt-2 text-center">
+                  Uses the art style, the details on the right and (with Gemini) the photos above.
+                </p>
+
+                {(selectedChar.conceptImages || []).length > 0 && (
+                  <div className="grid grid-cols-2 gap-2 mt-3">
+                    {(selectedChar.conceptImages || []).map((url) => {
+                      const isPrimary = selectedChar.primaryConceptUrl === url;
+                      return (
+                        <div
+                          key={url}
+                          className={`relative group rounded-lg overflow-hidden border-2 ${
+                            isPrimary ? 'border-amber-400' : 'border-slate-700'
+                          }`}
+                        >
+                          <a href={url} target="_blank" rel="noreferrer" title="Open full size">
+                            <img
+                              src={url}
+                              alt={`${selectedChar.name} concept`}
+                              className="w-full h-40 object-cover bg-white"
+                            />
+                          </a>
+                          {isPrimary && (
+                            <span className="absolute bottom-1 left-1 text-[10px] font-bold bg-amber-400 text-slate-900 px-1.5 py-0.5 rounded">
+                              Used for panels
+                            </span>
+                          )}
+                          <div className="absolute top-1 right-1 flex gap-1">
+                            <button
+                              onClick={() => handleTogglePrimaryConcept(selectedChar.id, url)}
+                              className={`p-1 rounded bg-slate-900/80 transition ${
+                                isPrimary
+                                  ? 'text-amber-300'
+                                  : 'text-slate-300 opacity-0 group-hover:opacity-100'
+                              }`}
+                              title={isPrimary ? 'Stop using for panels' : 'Use for panels'}
+                            >
+                              <Star className="w-3.5 h-3.5" fill={isPrimary ? 'currentColor' : 'none'} />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteConcept(selectedChar.id, url)}
+                              className="p-1 rounded bg-slate-900/80 text-rose-300 opacity-0 group-hover:opacity-100 transition"
+                              title="Remove concept"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {selectedChar.primaryConceptUrl && (
+                  <p className="text-[11px] text-amber-300/80 mt-2 text-center">
+                    Panels with {selectedChar.name} use the starred concept as the reference instead of the photos.
+                  </p>
+                )}
+              </div>
             </div>
 
             {/* Right: Character Prompts & Anchors */}
