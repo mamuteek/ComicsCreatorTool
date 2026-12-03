@@ -30,6 +30,13 @@ export const DEFAULT_STYLE_PRESETS: StylePreset[] = [
     negativePrompt: 'dark, scary, violent, photorealistic, harsh shadows, sharp edges, text, watermark',
   },
   {
+    id: 'goofy-kid-drawn',
+    name: 'Goofy Kid-Drawn Comic (Marker & Crayon)',
+    description: 'Silly, hand-drawn look as if a creative kid made it: wobbly thick outlines, flat bright marker colors, big heads and giant goofy grins.',
+    positivePromptPrefix: 'goofy hand-drawn kids comic illustration, looks drawn by an imaginative 8 year old, thick wobbly black marker outlines, simple shapes, flat bright felt-tip marker and crayon coloring, big round heads, tiny bodies, huge silly grins and expressions, exaggerated slapstick action, dot eyes, playful and funny, white paper background, 2d cartoon doodle',
+    negativePrompt: 'photorealistic, 3d render, realistic anatomy, detailed shading, gradients, polished digital painting, anime, dark, scary, gritty, text, watermark',
+  },
+  {
     id: 'manga-anime',
     name: 'Anime / Manga Color Adventure',
     description: 'Japanese animation / webtoon full color style with bright eyes, sharp hair highlights, and energetic framing.',
